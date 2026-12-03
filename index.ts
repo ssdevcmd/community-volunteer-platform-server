@@ -181,7 +181,6 @@ const requireUser = (
 
 // Event Validation Helpers
 const categories = [
-  "All",
   "Environment",
   "Education",
   "Healthcare",
@@ -189,6 +188,8 @@ const categories = [
   "Animal Welfare",
   "Other",
 ];
+
+const filterCategories = ['All', ...categories];
 
 const isValidDate = (value: unknown): value is string => {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
@@ -302,14 +303,24 @@ app.get("/api/events", async (req: Request, res: Response) => {
   try {
     const { category, search } = req.query;
 
+    // validate category
+    if (typeof category === "string" && !filterCategories.includes(category)) {
+      res.status(400).json({
+        message: "Invalid category.",
+      });
+      return;
+    }
+
     const filter: Record<string, unknown> = {
       status: "PUBLISHED",
     };
 
+    // category filter
     if (typeof category === "string" && category !== "All") {
       filter.category = category;
     }
 
+    // search filter
     if (typeof search === "string" && search.trim()) {
       const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
 
