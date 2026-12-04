@@ -298,31 +298,46 @@ app.put(
   }
 );
 
-// GET All Published Events
+
+// GET All Published Events with Pagination
 app.get("/api/events", async (req: Request, res: Response) => {
   try {
     const { category, search } = req.query;
 
-    // validate category
-    if (typeof category === "string" && !filterCategories.includes(category)) {
+    // Validate category
+    if (
+      typeof category === "string" &&
+      !filterCategories.includes(category)
+    ) {
       res.status(400).json({
-        message: "Invalid category.",
+        success: false,
+        message: "Invalid event category.",
       });
       return;
     }
 
+    // Pagination
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(
+      50,
+      Math.max(1, Number(req.query.limit) || 6)
+    );
+    const skip = (page - 1) * limit;
+
+    // Build filter
     const filter: Record<string, unknown> = {
       status: "PUBLISHED",
     };
 
-    // category filter
     if (typeof category === "string" && category !== "All") {
       filter.category = category;
     }
 
-    // search filter
     if (typeof search === "string" && search.trim()) {
-      const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
+      const searchRegex = new RegExp(
+        escapeRegex(search.trim()),
+        "i"
+      );
 
       filter.$or = [
         { title: searchRegex },
@@ -331,21 +346,42 @@ app.get("/api/events", async (req: Request, res: Response) => {
       ];
     }
 
-    const events = await eventsCollection
-      .find(filter)
-      .sort({ createdAt: -1 })
-      .toArray();
+    // Fetch events and total count
+    const [events, totalEvents] = await Promise.all([
+      eventsCollection
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+
+      eventsCollection.countDocuments(filter),
+    ]);
+
+    const totalPages = Math.ceil(totalEvents / limit);
 
     res.status(200).json({
       success: true,
       events,
+      pagination: {
+        currentPage: page,
+        totalPages,
+        totalEvents,
+        limit,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
     });
   } catch (error) {
+    console.error("Get events error:", error);
+
     res.status(500).json({
+      success: false,
       message: "Failed to fetch events.",
     });
   }
 });
+
 
 // GET Homepage Hero Events (Top 3)
 // GET Homepage Hero Data
