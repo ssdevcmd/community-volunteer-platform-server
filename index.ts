@@ -513,7 +513,7 @@ app.get(
 );
 
 // GET Single Event
-app.get("/api/events/:id", async (req: Request, res: Response) => {
+app.get("/api/events/:id", verifyToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
