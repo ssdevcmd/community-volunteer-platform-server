@@ -1245,7 +1245,7 @@ app.patch(
         });
       }
 
-      if (!["CONFIRMED", "REJECTED"].includes(status)) {
+      if ( typeof status !== "string" || !["CONFIRMED", "REJECTED"].includes(status)) {
         return res.status(400).json({
           success: false,
           message: "Invalid registration status.",
@@ -1318,6 +1318,105 @@ app.patch(
     }
   }
 );
+
+
+// PATCH /api/organizer/volunteers/:id/complete
+
+app.patch(
+  "/api/organizer/volunteers/:id/complete",
+  verifyToken,
+  requireOrganizer,
+  async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const user = (req as any).user;
+
+      // Validate registration ID
+      if (typeof id !== "string" || !ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid registration ID.",
+        });
+      }
+
+      // Find confirmed registration
+      const registration = await registrationsCollection.findOne({
+        _id: new ObjectId(id),
+        status: "CONFIRMED",
+      });
+
+      if (!registration) {
+        return res.status(404).json({
+          success: false,
+          message: "Confirmed registration not found.",
+        });
+      }
+
+      // Validate event ID
+      if (!ObjectId.isValid(registration.eventId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid event ID.",
+        });
+      }
+
+      // Verify event ownership
+      const event = await eventsCollection.findOne({
+        _id: new ObjectId(registration.eventId),
+        organizerId: user.id,
+      });
+
+      if (!event) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot manage this registration.",
+        });
+      }
+
+      // Event must have already taken place
+      if (new Date(event.date) > new Date()) {
+        return res.status(400).json({
+          success: false,
+          message: "You cannot complete participation before the event date.",
+        });
+      }
+
+      // Update registration status
+      const result = await registrationsCollection.updateOne(
+        {
+          _id: new ObjectId(id),
+          status: "CONFIRMED",
+        },
+        {
+          $set: {
+            status: "COMPLETED",
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.modifiedCount === 0) {
+        return res.status(409).json({
+          success: false,
+          message: "Registration status has already changed.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Volunteer participation completed successfully.",
+      });
+    } catch (error) {
+      console.error("Complete volunteer participation error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to complete volunteer participation.",
+      });
+    }
+  }
+);
+
 
 // Volunteer Application API
 
