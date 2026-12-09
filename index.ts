@@ -459,12 +459,15 @@ app.get("/api/home/hero", async (req: Request, res: Response) => {
     }));
 
     // Homepage statistics
-    const [totalEvents, totalVolunteers] = await Promise.all([
+    const [totalEvents, activeVolunteers, completedParticipations] = await Promise.all([
       eventsCollection.countDocuments({
-        status: "PUBLISHED",
+        status: { $in: ["PUBLISHED", "CLOSED"] },
       }),
-      usersCollection.countDocuments({
-        role: "VOLUNTEER",
+      registrationsCollection.distinct("volunteerId", {
+        status: { $in: ["CONFIRMED", "COMPLETED"] },
+      }),
+      registrationsCollection.countDocuments({
+        status: "COMPLETED",
       }),
     ]);
 
@@ -473,7 +476,8 @@ app.get("/api/home/hero", async (req: Request, res: Response) => {
       events,
       stats: {
         events: totalEvents,
-        volunteers: totalVolunteers,
+        volunteers: activeVolunteers.length,
+        completedParticipations,
       },
     });
   } catch (error) {
