@@ -463,9 +463,21 @@ app.get("/api/home/hero", async (req: Request, res: Response) => {
       eventsCollection.countDocuments({
         status: { $in: ["PUBLISHED", "CLOSED"] },
       }),
-      registrationsCollection.distinct("volunteerId", {
-        status: { $in: ["CONFIRMED", "COMPLETED"] },
-      }),
+      registrationsCollection.aggregate([
+        {
+          $match: {
+            status: { $in: ["CONFIRMED", "COMPLETED"] },
+          },
+        },
+        {
+          $group: {
+            _id: "$volunteerId",
+          },
+        },
+        {
+          $count: "total",
+        },
+      ]).toArray(),
       registrationsCollection.countDocuments({
         status: "COMPLETED",
       }),
