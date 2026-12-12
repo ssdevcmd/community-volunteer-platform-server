@@ -32,6 +32,7 @@ interface EventDocument {
   location: string;
   category: string;
   maxVolunteers: number;
+  registeredCount: number;
   requiredSkills: string[];
   registrationDeadline: Date;
   organizerId: string;
@@ -419,23 +420,23 @@ app.get("/api/home/hero", async (req: Request, res: Response) => {
     const registrationCounts =
       eventIds.length > 0
         ? await registrationsCollection
-            .aggregate([
-              {
-                $match: {
-                  eventId: { $in: eventIds },
-                  status: {
-                    $in: ["PENDING", "CONFIRMED", "COMPLETED"],
-                  },
+          .aggregate([
+            {
+              $match: {
+                eventId: { $in: eventIds },
+                status: {
+                  $in: ["PENDING", "CONFIRMED", "COMPLETED"],
                 },
               },
-              {
-                $group: {
-                  _id: "$eventId",
-                  registered: { $sum: 1 },
-                },
+            },
+            {
+              $group: {
+                _id: "$eventId",
+                registered: { $sum: 1 },
               },
-            ])
-            .toArray()
+            },
+          ])
+          .toArray()
         : [];
 
     // Convert registration counts into a lookup object
@@ -632,6 +633,7 @@ app.post(
         location: location.trim(),
         category,
         maxVolunteers: Number(maxVolunteers),
+        registeredCount: 0,
         requiredSkills: requiredSkills
           .filter((skill: unknown) => typeof skill === "string")
           .map((skill: string) => skill.trim())
@@ -767,6 +769,16 @@ app.patch(
       ) {
         res.status(400).json({ message: "Invalid volunteer capacity." });
         return;
+      }
+
+      if (
+        updates.maxVolunteers !== undefined &&
+        Number(updates.maxVolunteers) < (event.registeredCount ?? 0)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Maximum volunteers cannot be less than the current registered count (${event.registeredCount ?? 0}).`,
+        });
       }
 
       if (
@@ -906,6 +918,9 @@ app.post(
   verifyToken,
   requireVolunteer,
   async (req: Request, res: Response) => {
+
+    let capacityReserved = false;
+    let reservedEventId: ObjectId | null = null;
     try {
       const { eventId } = req.body;
       const volunteerId = (req as any).user.id;
@@ -961,20 +976,34 @@ app.post(
         return;
       }
 
-      const totalRegistrations =
-        await registrationsCollection.countDocuments({
-          eventId,
-          status: {
-            $in: ["PENDING", "CONFIRMED", "COMPLETED"],
+      // Atomically reserve one slot
+      const capacityResult = await eventsCollection.updateOne(
+        {
+          _id: new ObjectId(eventId),
+          status: "PUBLISHED",
+          registrationDeadline: { $gt: now },
+          date: { $gt: now },
+          $expr: {
+            $lt: [
+              { $ifNull: ["$registeredCount", 0] },
+              "$maxVolunteers",
+            ],
           },
-        });
+        },
+        {
+          $inc: { registeredCount: 1 },
+          $set: { updatedAt: now },
+        }
+      );
 
-      if (totalRegistrations >= event.maxVolunteers) {
+      if (capacityResult.modifiedCount === 0) {
         res.status(400).json({
-          message: "Sorry, this event is already full.",
+          message: "Sorry, this event is already full or registration is closed.",
         });
         return;
       }
+      capacityReserved = true;
+      reservedEventId = new ObjectId(eventId);
 
       const registration: RegistrationDocument = {
         eventId,
@@ -986,6 +1015,7 @@ app.post(
 
       const result =
         await registrationsCollection.insertOne(registration);
+      capacityReserved = false;
 
       res.status(201).json({
         success: true,
@@ -996,6 +1026,25 @@ app.post(
         },
       });
     } catch (error: any) {
+
+      // Rollback reserved capacity if registration insertion fails
+      if (capacityReserved && reservedEventId) {
+        try {
+          await eventsCollection.updateOne(
+            {
+              _id: reservedEventId,
+              registeredCount: { $gt: 0 },
+            },
+            {
+              $inc: { registeredCount: -1 },
+              $set: { updatedAt: new Date() },
+            }
+          );
+        } catch (rollbackError) {
+          console.error("Capacity rollback error:", rollbackError);
+        }
+      }
+
       if (error?.code === 11000) {
         res.status(409).json({
           message: "You have already registered for this event.",
@@ -1082,9 +1131,7 @@ app.patch(
         return;
       }
 
-      if (
-        !["PENDING", "CONFIRMED"].includes(registration.status)
-      ) {
+      if (!["PENDING", "CONFIRMED"].includes(registration.status)) {
         res.status(400).json({
           message: "This registration cannot be cancelled.",
         });
@@ -1102,16 +1149,36 @@ app.patch(
         return;
       }
 
-      await registrationsCollection.updateOne(
+      const result = await registrationsCollection.updateOne(
         {
           _id: new ObjectId(id),
           volunteerId,
+          status: { $in: ["PENDING", "CONFIRMED"] },
         },
         {
           $set: {
             status: "CANCELLED",
             updatedAt: new Date(),
           },
+        }
+      );
+
+      if (result.modifiedCount === 0) {
+        return res.status(409).json({
+          success: false,
+          message: "Registration status has already changed.",
+        });
+      }
+
+      // Decrease registered count after successful cancellation
+      await eventsCollection.updateOne(
+        {
+          _id: new ObjectId(registration.eventId),
+          registeredCount: { $gt: 0 },
+        },
+        {
+          $inc: { registeredCount: -1 },
+          $set: { updatedAt: new Date() },
         }
       );
 
@@ -1123,6 +1190,7 @@ app.patch(
       console.error("Cancel registration error:", error);
 
       res.status(500).json({
+        success: false,
         message: "Failed to cancel registration.",
       });
     }
@@ -1261,7 +1329,7 @@ app.patch(
         });
       }
 
-      if ( typeof status !== "string" || !["CONFIRMED", "REJECTED"].includes(status)) {
+      if (typeof status !== "string" || !["CONFIRMED", "REJECTED"].includes(status)) {
         return res.status(400).json({
           success: false,
           message: "Invalid registration status.",
@@ -1318,6 +1386,20 @@ app.patch(
           success: false,
           message: "Registration status has already changed.",
         });
+      }
+
+      // Release reserved capacity when registration is rejected
+      if (status === "REJECTED") {
+        await eventsCollection.updateOne(
+          {
+            _id: new ObjectId(registration.eventId),
+            registeredCount: { $gt: 0 },
+          },
+          {
+            $inc: { registeredCount: -1 },
+            $set: { updatedAt: new Date() },
+          }
+        );
       }
 
       return res.status(200).json({
@@ -1790,6 +1872,48 @@ async function startServer() {
     await registrationsCollection.createIndex({ eventId: 1, volunteerId: 1 }, { unique: true });
 
     await volunteerApplicationsCollection.createIndex({ userId: 1 }, { unique: true });
+
+
+    // One-time migration: initialize registeredCount for existing events
+
+    // const counts = await registrationsCollection
+    //   .aggregate([
+    //     {
+    //       $match: {
+    //         status: {
+    //           $in: ["PENDING", "CONFIRMED", "COMPLETED"],
+    //         },
+    //       },
+    //     },
+    //     {
+    //       $group: {
+    //         _id: "$eventId",
+    //         count: { $sum: 1 },
+    //       },
+    //     },
+    //   ])
+    //   .toArray();
+
+    // const countMap = new Map(
+    //   counts.map((item) => [item._id, item.count])
+    // );
+
+    // const existingEvents = await eventsCollection.find({}).toArray();
+
+    // for (const event of existingEvents) {
+    //   await eventsCollection.updateOne(
+    //     { _id: event._id },
+    //     {
+    //       $set: {
+    //         registeredCount:
+    //           countMap.get(event._id.toString()) ?? 0,
+    //       },
+    //     }
+    //   );
+    // }
+
+    // console.log("Event registeredCount migration completed.");
+
 
     console.log("Pinged your deployment. You successfully connected to MongoDB!");
 
