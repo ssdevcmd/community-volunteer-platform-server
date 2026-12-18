@@ -383,6 +383,34 @@ app.get("/api/events", async (req: Request, res: Response) => {
   }
 });
 
+// GET Upcoming Published Events
+app.get("/api/events/upcoming", async (req: Request, res: Response) => {
+  try {
+    const now = new Date();
+
+    const events = await eventsCollection
+      .find({
+        status: "PUBLISHED",
+        date: { $gte: now },
+      })
+      .sort({ date: 1 })
+      .limit(6)
+      .toArray();
+
+    res.status(200).json({
+      success: true,
+      events,
+    });
+  } catch (error) {
+    console.error("Get upcoming events error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch upcoming events.",
+    });
+  }
+});
+
 
 // GET Homepage Hero Events (Top 3)
 // GET Homepage Hero Data
