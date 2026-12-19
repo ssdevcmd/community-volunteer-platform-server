@@ -383,23 +383,82 @@ app.get("/api/events", async (req: Request, res: Response) => {
   }
 });
 
-// GET Upcoming Published Events
+// GET Upcoming Published Events with Statistics
 app.get("/api/events/upcoming", async (req: Request, res: Response) => {
   try {
     const now = new Date();
 
-    const events = await eventsCollection
-      .find({
-        status: "PUBLISHED",
-        date: { $gte: now },
-      })
-      .sort({ date: 1 })
-      .limit(6)
-      .toArray();
+    const filter = {
+      status: "PUBLISHED",
+      date: { $gte: now },
+    };
+
+    const [events, statistics] = await Promise.all([
+      eventsCollection
+        .find(filter)
+        .sort({ date: 1 })
+        .limit(6)
+        .toArray(),
+
+      eventsCollection.aggregate([
+        { $match: filter },
+        {
+          $facet: {
+            totalEvents: [
+              { $count: "count" },
+            ],
+            categories: [
+              { $group: { _id: "$category" } },
+              { $count: "count" },
+            ],
+            thisMonth: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      {
+                        $eq: [
+                          {
+                            $month: {
+                              date: "$date",
+                              timezone: "Asia/Dhaka",
+                            },
+                          },
+                          now.getMonth() + 1,
+                        ],
+                      },
+                      {
+                        $eq: [
+                          {
+                            $year: {
+                              date: "$date",
+                              timezone: "Asia/Dhaka",
+                            },
+                          },
+                          now.getFullYear(),
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              { $count: "count" },
+            ],
+          },
+        },
+      ]).toArray(),
+    ]);
+
+    const stats = statistics[0];
 
     res.status(200).json({
       success: true,
       events,
+      stats: {
+        totalEvents: stats.totalEvents[0]?.count ?? 0,
+        activeCategories: stats.categories[0]?.count ?? 0,
+        thisMonthEvents: stats.thisMonth[0]?.count ?? 0,
+      },
     });
   } catch (error) {
     console.error("Get upcoming events error:", error);
