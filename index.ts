@@ -408,8 +408,20 @@ app.get("/api/events/upcoming", async (req: Request, res: Response) => {
               { $count: "count" },
             ],
             categories: [
-              { $group: { _id: "$category" } },
-              { $count: "count" },
+              {
+                $group: {
+                  _id: "$category",
+                  count: { $sum: 1 },
+                },
+              },
+              {
+                $project: {
+                  _id: 0,
+                  name: "$_id",
+                  count: 1,
+                },
+              },
+              { $sort: { name: 1 } },
             ],
             thisMonth: [
               {
@@ -456,8 +468,9 @@ app.get("/api/events/upcoming", async (req: Request, res: Response) => {
       events,
       stats: {
         totalEvents: stats.totalEvents[0]?.count ?? 0,
-        activeCategories: stats.categories[0]?.count ?? 0,
+        activeCategories: stats.categories.length,
         thisMonthEvents: stats.thisMonth[0]?.count ?? 0,
+        categories: stats.categories,
       },
     });
   } catch (error) {
