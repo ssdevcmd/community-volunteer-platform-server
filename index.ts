@@ -395,9 +395,29 @@ app.get("/api/events/upcoming", async (req: Request, res: Response) => {
 
     const [events, statistics] = await Promise.all([
       eventsCollection
-        .find(filter)
-        .sort({ date: 1 })
-        .limit(6)
+        .aggregate([
+          { $match: filter },
+          { $sort: { date: 1 } },
+          { $limit: 6 },
+          {
+            $addFields: {
+              registeredCount: {
+                $ifNull: ["$registeredCount", 0],
+              },
+              availableSlots: {
+                $max: [
+                  0,
+                  {
+                    $subtract: [
+                      "$maxVolunteers",
+                      { $ifNull: ["$registeredCount", 0] },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ])
         .toArray(),
 
       eventsCollection.aggregate([
