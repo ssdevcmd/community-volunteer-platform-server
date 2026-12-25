@@ -76,6 +76,7 @@ interface VolunteerApplicationDocument {
   phone: string;
   motivation: string;
   skills: string[];
+  availability: string;
   status: VolunteerApplicationStatus;
   submittedAt: Date;
   updatedAt: Date;
@@ -1651,7 +1652,7 @@ app.post(
       const userId = authUser.id;
       const email = authUser.email;
 
-      const { phone, motivation, skills = [] } = req.body;
+      const { phone, motivation, skills = [], availability = "" } = req.body;
 
       if (!email || !userId) {
         return res.status(401).json({
@@ -1683,6 +1684,16 @@ app.post(
         return res.status(400).json({
           success: false,
           message: "Please provide a valid skills list.",
+        });
+      }
+
+      if (
+        typeof availability !== "string" ||
+        availability.length > 100
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid availability.",
         });
       }
 
@@ -1730,6 +1741,7 @@ app.post(
         phone: phone.trim(),
         motivation: motivation.trim(),
         skills: skills.map((skill: string) => skill.trim()),
+        availability: availability.trim(),
         status: "PENDING",
         submittedAt: now,
         updatedAt: now,
